@@ -89,7 +89,7 @@ def redirect(url='/'): return RedirectResponse(url,status_code=303)
 import sm_ui as _sm_ui
 import sm_logging as _sm_log
 from sm_ui import CSS, STATUS_STYLE, SAVE_JS, SETTINGS_JS, MONTH_JS, PDF_SHARE_JS, PWA_ICONS, PWA_MANIFEST, PAGES
-VERSION_FOOTER = 'Version 1.2.1-oss-rc1 · <a href="https://github.com/andrebnc/stunden-manager" rel="noreferrer">Quellcode (AGPL-3.0)</a></footer>'
+VERSION_FOOTER = 'Version 1.2.1 · <a href="https://github.com/andrebnc/stunden-manager" rel="noreferrer">Quellcode (AGPL-3.0)</a></footer>'
 @app.get('/save-ui.js')
 def save_ui():
     return PlainTextResponse(SAVE_JS, media_type='application/javascript')
