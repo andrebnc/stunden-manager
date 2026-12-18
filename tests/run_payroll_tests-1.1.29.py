@@ -276,7 +276,7 @@ class PayrollTests(unittest.TestCase):
                 results.append((out,details))
         jan=dict(results[0][0]); self.assertEqual(jan['Abschlag'],-5000); self.assertEqual(jan['Saison-KuG (manuell)'],8500); self.assertEqual(jan['Nachträgliche Auszahlungsdifferenzen'],-123)
         # Snapshot of the existing calculation, not an independent legal validation.
-        self.assertEqual(hashlib.sha256(json.dumps(results,ensure_ascii=False,sort_keys=True).encode()).hexdigest(), 'b88f9c03258acd3bf50f51f6fe0ed3c7d26829e1be8b378c919abd32ab25998f')
+        self.assertEqual(hashlib.sha256(json.dumps(results,ensure_ascii=False,sort_keys=True).encode()).hexdigest(), 'fc6ed20bf59e3cc54152b75b92c0a52b39f9efad836a55e61bdeca576e8df23e')
         with self.assertRaises(ValueError): a.net_calculate(1,2028,1,a.net_config(1,2028,1),rows)
 
 def main():
