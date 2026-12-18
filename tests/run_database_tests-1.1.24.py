@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+import argparse, ast, importlib.util, os, sqlite3, subprocess, sys, tempfile, unittest
+from pathlib import Path
+from functools import partial
+from unittest.mock import patch
+
+EXPECTED = {'SCHEMA_VERSION': 'SCHEMA_VERSION = 3', '_schema_v1': 'def _schema_v1(c):\n    c.execute("CREATE TABLE IF NOT EXISTS au_groups(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,label TEXT NOT NULL,icd TEXT NOT NULL,block TEXT NOT NULL,rate INTEGER,remind INTEGER NOT NULL DEFAULT 0)")\n    if "block_confirmed" not in {r[1] for r in c.execute("PRAGMA table_info(au_groups)")}:\n        c.execute("ALTER TABLE au_groups ADD COLUMN block_confirmed INTEGER NOT NULL DEFAULT 0")\n    c.execute("CREATE TABLE IF NOT EXISTS au_periods(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,group_id INTEGER NOT NULL,start TEXT NOT NULL,end TEXT NOT NULL)")\n    c.execute("CREATE TABLE IF NOT EXISTS au_period_work_sync(period_id INTEGER NOT NULL,user_id INTEGER NOT NULL,day TEXT NOT NULL,PRIMARY KEY(period_id,day))")\n    c.execute("CREATE INDEX IF NOT EXISTS idx_au_period_work_sync_day ON au_period_work_sync(user_id,day)")\n    c.execute("CREATE TABLE IF NOT EXISTS au_period_work_backup(user_id INTEGER NOT NULL,day TEXT NOT NULL,existed INTEGER NOT NULL,minutes INTEGER,code TEXT,extra INTEGER,lfz TEXT,PRIMARY KEY(user_id,day))")\n    c.execute("CREATE TABLE IF NOT EXISTS au_merge_history(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,created TEXT NOT NULL,payload TEXT NOT NULL)")\n    c.execute("CREATE TABLE IF NOT EXISTS au_reminders(group_id INTEGER NOT NULL,due TEXT NOT NULL,threshold INTEGER NOT NULL,PRIMARY KEY(group_id,due,threshold))")\n    c.execute("CREATE TABLE IF NOT EXISTS soka_snapshots(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL,day TEXT NOT NULL,days TEXT NOT NULL,cents INTEGER NOT NULL,created TEXT NOT NULL)")\n    c.execute("CREATE TABLE IF NOT EXISTS soka_rates(user_id INTEGER NOT NULL,year INTEGER NOT NULL,minimum TEXT NOT NULL,tariff_jan INTEGER,tariff_apr INTEGER,PRIMARY KEY(user_id,year))")\n    c.execute("CREATE TABLE IF NOT EXISTS soka_month(user_id INTEGER NOT NULL,year INTEGER NOT NULL,month INTEGER NOT NULL,gross INTEGER,tariff INTEGER,PRIMARY KEY(user_id,year,month))")\n    c.execute("CREATE TABLE IF NOT EXISTS soka_transfer(user_id INTEGER NOT NULL,year INTEGER NOT NULL,amount TEXT NOT NULL,PRIMARY KEY(user_id,year))")\n    c.execute("CREATE TABLE IF NOT EXISTS soka_deadlines(user_id INTEGER NOT NULL,origin INTEGER NOT NULL,kind TEXT NOT NULL,cents INTEGER NOT NULL,PRIMARY KEY(user_id,origin,kind))")\n    c.execute("CREATE TABLE IF NOT EXISTS soka_reminders(user_id INTEGER NOT NULL,origin INTEGER NOT NULL,kind TEXT NOT NULL,phase TEXT NOT NULL,days INTEGER NOT NULL,PRIMARY KEY(user_id,origin,kind,phase,days))")\n    c.execute("CREATE TABLE IF NOT EXISTS net_profile(user_id INTEGER PRIMARY KEY,payload TEXT NOT NULL)")\n    c.execute(\'CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL)\')\n    c.execute(\'CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL,csrf TEXT NOT NULL)\')\n    c.execute(\'CREATE TABLE IF NOT EXISTS login_attempts(ip TEXT PRIMARY KEY,count INTEGER NOT NULL,until INTEGER NOT NULL)\')\n    c.execute("CREATE TABLE IF NOT EXISTS work_days(user_id INTEGER NOT NULL, day TEXT NOT NULL, minutes INTEGER NOT NULL CHECK(minutes BETWEEN 0 AND 1440), code TEXT NOT NULL, extra INTEGER NOT NULL CHECK(extra BETWEEN 0 AND 1440), lfz TEXT NOT NULL, PRIMARY KEY(user_id,day))")\n    c.execute("CREATE TABLE IF NOT EXISTS year_config(user_id INTEGER NOT NULL, year INTEGER NOT NULL, jan_cents INTEGER NOT NULL, apr_cents INTEGER NOT NULL, pension_cents INTEGER NOT NULL, doctor_minutes INTEGER NOT NULL, PRIMARY KEY(user_id,year))")\n    c.execute("CREATE TABLE IF NOT EXISTS vacation_config(user_id INTEGER NOT NULL, year INTEGER NOT NULL, allowance INTEGER NOT NULL, carry INTEGER NOT NULL, applied INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,year))")\n    c.execute("CREATE TABLE IF NOT EXISTS overtime_config(user_id INTEGER NOT NULL, year INTEGER NOT NULL, rate_cents INTEGER NOT NULL CHECK(rate_cents>=0), PRIMARY KEY(user_id,year))")\n    c.execute("CREATE TABLE IF NOT EXISTS winter_config(user_id INTEGER NOT NULL, year INTEGER NOT NULL, rate_cents INTEGER NOT NULL CHECK(rate_cents>=0), start_day INTEGER NOT NULL CHECK(start_day BETWEEN 1 AND 31), PRIMARY KEY(user_id,year))")\n    c.execute("CREATE TABLE IF NOT EXISTS school_holidays(name TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, PRIMARY KEY(name,start))")\n    c.execute("CREATE TABLE IF NOT EXISTS school_sync(id INTEGER PRIMARY KEY CHECK(id=1), success TEXT, attempt TEXT, error TEXT)")\n    c.execute("CREATE TABLE IF NOT EXISTS rules_config(user_id INTEGER NOT NULL, year INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(user_id,year))")\n    c.execute("CREATE TABLE IF NOT EXISTS telegram_config(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL, token TEXT NOT NULL, chat TEXT NOT NULL, revision TEXT NOT NULL)")\n    c.execute("CREATE TABLE IF NOT EXISTS telegram_alerts(revision TEXT NOT NULL, name TEXT NOT NULL, level TEXT NOT NULL, sent REAL NOT NULL, PRIMARY KEY(revision,name))")\n    c.execute("CREATE TABLE IF NOT EXISTS telegram_schedule(id INTEGER PRIMARY KEY CHECK(id=1), reminder_time TEXT NOT NULL DEFAULT \'19:00\')")\n    c.execute("CREATE TABLE IF NOT EXISTS telegram_daily(revision TEXT PRIMARY KEY, day TEXT NOT NULL)")\n    c.execute("CREATE TABLE IF NOT EXISTS payroll_pap_archive(year INTEGER NOT NULL, sha256 TEXT NOT NULL, xml BLOB NOT NULL, received TEXT NOT NULL, PRIMARY KEY(year,sha256))")\n    c.execute("CREATE TABLE IF NOT EXISTS payroll_reminder_sent(year INTEGER PRIMARY KEY, sent TEXT NOT NULL)")\n    c.execute("CREATE TABLE IF NOT EXISTS kug_tables(year INTEGER PRIMARY KEY, payload TEXT NOT NULL, sha256 TEXT NOT NULL, received TEXT NOT NULL)")\n    c.execute("CREATE TABLE IF NOT EXISTS net_config(user_id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")\n    c.execute("CREATE TABLE IF NOT EXISTS net_corrections(user_id INTEGER NOT NULL, year INTEGER NOT NULL, month INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(user_id,year,month))")\n    c.execute("CREATE TABLE IF NOT EXISTS net_effective(user_id INTEGER NOT NULL, period INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(user_id,period))")\n    c.execute("CREATE TABLE IF NOT EXISTS vacation_pay_config(user_id INTEGER NOT NULL, year INTEGER NOT NULL, opening_cents INTEGER, rate TEXT NOT NULL, PRIMARY KEY(user_id,year))")\n    c.execute("CREATE TABLE IF NOT EXISTS vacation_pay_actual(user_id INTEGER NOT NULL, year INTEGER NOT NULL, month INTEGER NOT NULL, cents INTEGER NOT NULL, PRIMARY KEY(user_id,year,month))")', '_SCHEMA_V1_COLUMNS': "_SCHEMA_V1_COLUMNS = {'au_groups': ('id', 'user_id', 'label', 'icd', 'block', 'rate', 'remind', 'block_confirmed'), 'au_merge_history': ('id', 'user_id', 'created', 'payload'), 'au_period_work_backup': ('user_id', 'day', 'existed', 'minutes', 'code', 'extra', 'lfz'), 'au_period_work_sync': ('period_id', 'user_id', 'day'), 'au_periods': ('id', 'user_id', 'group_id', 'start', 'end'), 'au_reminders': ('group_id', 'due', 'threshold'), 'kug_tables': ('year', 'payload', 'sha256', 'received'), 'login_attempts': ('ip', 'count', 'until'), 'net_config': ('user_id', 'payload'), 'net_corrections': ('user_id', 'year', 'month', 'payload'), 'net_effective': ('user_id', 'period', 'payload'), 'net_profile': ('user_id', 'payload'), 'overtime_config': ('user_id', 'year', 'rate_cents'), 'payroll_pap_archive': ('year', 'sha256', 'xml', 'received'), 'payroll_reminder_sent': ('year', 'sent'), 'rules_config': ('user_id', 'year', 'payload'), 'school_holidays': ('name', 'start', 'end'), 'school_sync': ('id', 'success', 'attempt', 'error'), 'sessions': ('token_hash', 'user_id', 'expires', 'csrf'), 'soka_deadlines': ('user_id', 'origin', 'kind', 'cents'), 'soka_month': ('user_id', 'year', 'month', 'gross', 'tariff'), 'soka_rates': ('user_id', 'year', 'minimum', 'tariff_jan', 'tariff_apr'), 'soka_reminders': ('user_id', 'origin', 'kind', 'phase', 'days'), 'soka_snapshots': ('id', 'user_id', 'day', 'days', 'cents', 'created'), 'soka_transfer': ('user_id', 'year', 'amount'), 'telegram_alerts': ('revision', 'name', 'level', 'sent'), 'telegram_config': ('id', 'enabled', 'token', 'chat', 'revision'), 'telegram_daily': ('revision', 'day'), 'telegram_schedule': ('id', 'reminder_time'), 'users': ('id', 'username', 'password_hash'), 'vacation_config': ('user_id', 'year', 'allowance', 'carry', 'applied'), 'vacation_pay_actual': ('user_id', 'year', 'month', 'cents'), 'vacation_pay_config': ('user_id', 'year', 'opening_cents', 'rate'), 'winter_config': ('user_id', 'year', 'rate_cents', 'start_day'), 'work_days': ('user_id', 'day', 'minutes', 'code', 'extra', 'lfz'), 'year_config': ('user_id', 'year', 'jan_cents', 'apr_cents', 'pension_cents', 'doctor_minutes')}", '_validate_schema_v1': 'def _validate_schema_v1(c):\n    for table, columns in _SCHEMA_V1_COLUMNS.items():\n        actual = {r[1] for r in c.execute(\'PRAGMA table_info(\' + table + \')\')}\n        if not set(columns).issubset(actual):\n            raise RuntimeError(\'Unvollständiges Datenbankschema: \' + table)\n    if not c.execute("SELECT 1 FROM sqlite_master WHERE type=\'index\' AND name=\'idx_au_period_work_sync_day\' AND tbl_name=\'au_period_work_sync\'").fetchone():\n        raise RuntimeError(\'Datenbankindex für AU-Synchronisierung fehlt.\')'}
+
+class DatabaseTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.path=Path(self.tmp.name)/'isolated.sqlite3'
+    def test_module_import_does_not_open_database(self):
+        env=dict(os.environ,SM_DB=str(self.path),PYTHONDONTWRITEBYTECODE='1')
+        subprocess.run([sys.executable,'-c','import sys; sys.path.insert(0,sys.argv[1]); import sm_database; assert sm_database.SCHEMA_VERSION==3; import os; from pathlib import Path; assert not Path(os.environ["SM_DB"]).exists()',str(self.app_path.parent)],cwd=self.tmp.name,env=env,check=True)
+        self.assertFalse(self.path.exists())
+    def test_connection_settings_commit_and_close(self):
+        with self.module.db(self.path) as c:
+            self.assertIs(c.row_factory,sqlite3.Row)
+            self.assertEqual(c.execute('PRAGMA busy_timeout').fetchone()[0],10000)
+            self.assertEqual(c.execute('PRAGMA journal_mode').fetchone()[0],'delete')
+            c.execute('CREATE TABLE t(v INTEGER)'); c.execute('INSERT INTO t VALUES(17)')
+        with self.assertRaises(sqlite3.ProgrammingError): c.execute('SELECT 1')
+        with self.module.db(self.path) as d: self.assertEqual(d.execute('SELECT v FROM t').fetchone()['v'],17)
+    def test_connection_rollback_and_close(self):
+        with self.module.db(self.path) as c: c.execute('CREATE TABLE t(v INTEGER)')
+        with self.assertRaisesRegex(ValueError,'simulated'):
+            with self.module.db(self.path) as c:
+                c.execute('INSERT INTO t VALUES(1)'); raise ValueError('simulated')
+        with self.assertRaises(sqlite3.ProgrammingError): c.execute('SELECT 1')
+        with self.module.db(self.path) as c: self.assertEqual(c.execute('SELECT count(*) FROM t').fetchone()[0],0)
+    def test_independent_paths_and_standalone_migration(self):
+        other=self.path.with_name('other.sqlite3'); db=partial(self.module.db,self.path)
+        self.assertTrue(self.module.migrate_schema(db)); self.assertFalse(self.module.migrate_schema(db))
+        self.assertFalse(other.exists())
+        with db() as c:
+            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],3)
+            self.assertEqual(c.execute('SELECT count(*) FROM payroll_pap_archive').fetchone()[0],0)
+            c.execute("INSERT INTO work_days VALUES(42,'2026-04-01',510,'',0,'')")
+        self.assertTrue(self.module.migrate_schema(partial(self.module.db,other)))
+        with self.module.db(other) as c: self.assertEqual(c.execute('SELECT count(*) FROM work_days').fetchone()[0],0)
+    def test_application_compatibility_and_dynamic_db_path(self):
+        m=self.app; m.DB=self.path; m.init()
+        self.assertIs(m._schema_v1,self.module._schema_v1); self.assertIs(m._validate_schema_v1,self.module._validate_schema_v1)
+        with m.db() as c: self.assertEqual(c.execute('SELECT count(*) FROM payroll_pap_archive').fetchone()[0],0)
+        other=self.path.with_name('next.sqlite3'); m.DB=other
+        def fail(c):
+            self.module._schema_v1(c); raise ValueError('rollback')
+        with patch.object(m,'_schema_v1',side_effect=fail):
+            with self.assertRaisesRegex(ValueError,'rollback'): m.migrate_schema()
+        with m.db() as c:
+            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],0)
+            self.assertEqual(c.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0],0)
+        self.assertTrue(m.migrate_schema())
+    def test_schema_source_unchanged(self):
+        source=(self.app_path.parent/'sm_database.py').read_text(); tree=ast.parse(source)
+        for n in tree.body:
+            if isinstance(n,ast.FunctionDef) and n.name in ('_schema_v1','_validate_schema_v1'):
+                self.assertEqual(ast.get_source_segment(source,n),EXPECTED[n.name])
+            if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name) and n.targets[0].id in ('SCHEMA_VERSION','_SCHEMA_V1_COLUMNS'):
+                self.assertEqual(ast.get_source_segment(source,n),EXPECTED[n.targets[0].id])
+        self.assertEqual(len(self.module._SCHEMA_V1_COLUMNS),36)
+
+def main():
+    p=argparse.ArgumentParser(); p.add_argument('--app',default='/opt/stunden-manager/app/main.py'); a=p.parse_args()
+    app=Path(a.app).resolve()
+    with tempfile.TemporaryDirectory() as td:
+        os.environ['SM_DB']=str(Path(td)/'bootstrap.sqlite3')
+        spec=importlib.util.spec_from_file_location('sm_database_test_app',app); m=importlib.util.module_from_spec(spec); sys.modules[spec.name]=m; spec.loader.exec_module(m)
+        DatabaseTests.app=m; DatabaseTests.module=m._sm_db; DatabaseTests.app_path=app
+        return 0 if unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(DatabaseTests)).wasSuccessful() else 1
+if __name__=='__main__': raise SystemExit(main())

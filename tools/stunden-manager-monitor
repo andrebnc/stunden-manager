@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+import argparse, datetime as dt, json, os, pathlib, shutil, sqlite3, subprocess, tempfile, time, urllib.request, re
+import sys as _sm_sys
+_sm_sys.path.insert(0, '/usr/local/lib/stunden-manager')
+import telegram_crypto as _tg
+ROOT=pathlib.Path('/var/backups/stunden-manager')
+DB=pathlib.Path('/var/lib/stunden-manager/app.sqlite3')
+STATUS=pathlib.Path('/var/lib/stunden-manager/monitor.json')
+def telegram_send(token,chat,text):
+    # Fixed API origin; no user-controlled URLs, no secrets in error messages.
+    from urllib.request import build_opener, HTTPRedirectHandler, Request
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs): return None
+    if not re.fullmatch(r'[0-9]{5,20}:[A-Za-z0-9_-]{20,100}',token) or not re.fullmatch(r'-?[0-9]{1,20}',chat): return False
+    try:
+        req=Request('https://api.telegram.org/bot'+token+'/sendMessage',data=json.dumps({'chat_id':chat,'text':text}).encode(),headers={'Content-Type':'application/json'},method='POST')
+        with build_opener(NoRedirect()).open(req,timeout=8) as response:
+            return json.loads(response.read(65536)).get('ok') is True
+    except Exception: return False
+def au_metrics(periods, block, today):
+    from datetime import date, timedelta
+    from calendar import monthrange
+    def add_months(d,n):
+        y,m=divmod(d.year*12+d.month-1+n,12); m+=1
+        return date(y,m,min(d.day,monthrange(y,m)[1]))
+    end=add_months(block,36)-timedelta(days=1)
+    merged=[]
+    for a,b in sorted(periods):
+        a=max(a,block); b=min(b,today,end)
+        if a>b: continue
+        if merged and a<=merged[-1][1]+timedelta(days=1): merged[-1]=(merged[-1][0],max(b,merged[-1][1]))
+        else: merged.append((a,b))
+    used=sum((b-a).days+1 for a,b in merged)
+    remaining=max(0,546-used)
+    active=bool(merged and merged[-1][1]==today and today<=end)
+    due=None
+    if active and remaining and today+timedelta(days=remaining)<=end: due=today+timedelta(days=remaining)
+    elif used>=546:
+        left=546
+        for a,b in merged:
+            count=(b-a).days+1
+            if left<=count: due=a+timedelta(days=left-1); break
+            left-=count
+    # EFZG history is independent of the Krankengeld block, but never
+    # includes future days. Keep the existing per-illness estimate.
+    lfz_periods=[]
+    for a,b in sorted(periods):
+        b=min(b,today)
+        if a>b: continue
+        if lfz_periods and a<=lfz_periods[-1][1]+timedelta(days=1):
+            lfz_periods[-1]=(lfz_periods[-1][0],max(b,lfz_periods[-1][1]))
+        else: lfz_periods.append((a,b))
+    lfz=0; origin=None; last=None
+    for a,b in lfz_periods:
+        if origin is None or (last is not None and (a>=add_months(last+timedelta(days=1),6) or a>=add_months(origin,12))):
+            origin=a; lfz=0
+        lfz+= (b-a).days+1; last=b
+    return dict(end=end,used=used,remaining=remaining,active=active,due=due,lfz=max(0,42-lfz),merged=merged)
+
+def notify(data):
+    from zoneinfo import ZoneInfo
+    with sqlite3.connect(DB,timeout=10) as c:
+        c.row_factory=sqlite3.Row
+        cfg=c.execute('SELECT * FROM telegram_config WHERE id=1').fetchone()
+        if not cfg or not cfg['enabled']: return None
+        rev=cfg['revision']; states={r['name']:r for r in c.execute('SELECT * FROM telegram_alerts WHERE revision=?',(rev,))}
+        schedule=c.execute('SELECT reminder_time FROM telegram_schedule WHERE id=1').fetchone()
+        reminder=schedule[0] if schedule else '19:00'
+        daily=c.execute('SELECT day FROM telegram_daily WHERE revision=?',(rev,)).fetchone()
+    now=time.time(); local=dt.datetime.fromtimestamp(now,ZoneInfo('Europe/Berlin')); day=local.date().isoformat(); failed=False
+    token=_tg.decrypt(cfg['token'])
+    def send(msg): return telegram_send(token,cfg['chat'],msg)
+    def current(c):
+        row=c.execute('SELECT revision,enabled FROM telegram_config WHERE id=1').fetchone()
+        return row and row[0]==rev and row[1]
+    for item in data['checks']:
+        name=item['name']; level=item['level']; old=states.get(name)
+        if level=='ok':
+            if not old: continue
+            msg=f'Stunden-Manager – Entwarnung: {name} wieder in Ordnung.'
+        else:
+            if old and old['level']==level: continue
+            msg=f'Stunden-Manager – Alarm: {name} ({"Fehler" if level=="error" else "Warnung"}). {item["detail"]}'
+        if not send(msg): failed=True; continue
+        with sqlite3.connect(DB,timeout=10) as c:
+            if not current(c): return None
+            if level=='ok': c.execute('DELETE FROM telegram_alerts WHERE revision=? AND name=?',(rev,name))
+            else: c.execute('INSERT OR REPLACE INTO telegram_alerts VALUES(?,?,?,?)',(rev,name,level,now))
+    # Only send daily reminders in the 15-minute window following the configured time.
+    # No nighttime catch-up after downtime; local calendar date handles DST.
+    hour,minute=map(int,reminder.split(':')); delta=local.hour*60+local.minute-(hour*60+minute)
+    outstanding=[i for i in data['checks'] if i['level']!='ok' and i['name'] in states and states[i['name']]['level']==i['level']]
+    if 0<=delta<15 and (not daily or daily[0]!=day) and outstanding:
+        msg='Stunden-Manager – tägliche Erinnerung: weiterhin offen:\n'+'\n'.join(f'• {i["name"]}: {i["detail"]}' for i in outstanding)
+        if send(msg):
+            with sqlite3.connect(DB,timeout=10) as c:
+                if current(c): c.execute('INSERT OR REPLACE INTO telegram_daily VALUES(?,?)',(rev,day))
+        else: failed=True
+    if 0<=delta<15:
+        with sqlite3.connect(DB,timeout=10) as c:
+            groups=c.execute('SELECT id,user_id,block FROM au_groups WHERE remind=1').fetchall()
+            for gid,uid,block in groups:
+                periods=[(dt.date.fromisoformat(a),dt.date.fromisoformat(b)) for a,b in c.execute('SELECT start,end FROM au_periods WHERE group_id=? AND user_id=?',(gid,uid))]
+                effective=dt.date.fromisoformat(block) if block else min((a for a,b in periods),default=None)
+                if effective is None:continue
+                m=au_metrics(periods,effective,local.date())
+                if not m['active'] or not m['due']:continue
+                left=(m['due']-local.date()).days
+                thresholds=[n for n in (14,30,60,90) if 0<=left<=n]
+                if not thresholds:continue
+                threshold=min(thresholds); due=m['due'].isoformat()
+                if c.execute('SELECT 1 FROM au_reminders WHERE group_id=? AND due=? AND threshold<=?',(gid,due,threshold)).fetchone():continue
+                if send('Stunden-Manager: Eine Krankengeldfrist nähert sich. Bitte die AU-Übersicht prüfen.'):
+                    c.execute('INSERT OR IGNORE INTO au_reminders VALUES(?,?,?)',(gid,due,threshold));c.commit()
+                else:failed=True
+    # Annual legal, tariff and payroll review: one successful send per calendar year, independent of bot revision.
+    if local.month==1 and local.day>=5 and local.hour==19:
+        with sqlite3.connect(DB,timeout=10) as c:
+            already=c.execute('SELECT 1 FROM payroll_reminder_sent WHERE year=?',(local.year,)).fetchone()
+        if not already:
+            msg='📋 Jährliche Gesetzes- und Tarifprüfung {year}\n\nEs ist Zeit, den Stunden-Manager auf neue gesetzliche, tarifliche und steuerliche Vorschriften zu überprüfen.\n\nKopiere den folgenden Prompt in dein ChatGPT-Projekt „Stunden-Manager“:\n\nPrüfe den aktuell installierten Stunden-Manager gewissenhaft auf gesetzliche, tarifliche und steuerliche Änderungen seit der letzten Prüfung und für das Jahr {year}.\n\nBerücksichtige insbesondere Lohnsteuer und PAP, Sozialversicherung, Beitragsbemessungsgrenzen, Krankengeld, Entgeltfortzahlung, SOKA-BAU, Urlaubsansprüche, Urlaubsvergütung, Tarifverträge im Baugewerbe, Saisonkurzarbeitergeld, Wintergeld, Mindestlohn sowie Feiertage in NRW.\n\nVerwende aktuelle offizielle Quellen, berücksichtige Inkrafttreten und Übergangsregelungen und vergleiche die Vorgaben mit dem tatsächlich installierten Quellcode. Erstelle einen priorisierten Update-Plan einschließlich Quellen und erforderlicher Regressionstests. Ändere vereinbarte betriebliche Regeln nicht ohne Rücksprache und installiere nichts ungefragt.\n\nPrüfe insbesondere, ob ein neuer amtlicher PAP oder eine neue KuG-Tabelle eingespielt werden muss.\n\nAmtliche Ausgangspunkte:\nhttps://www.bmf-steuerrechner.de/interface/pseudocodes.xhtml\nhttps://www.arbeitsagentur.de/kurzarbeitergeld\nhttps://www.gesetze-im-internet.de/\nhttps://www.soka-bau.de/'.format(year=local.year)
+            if send(msg):
+                with sqlite3.connect(DB,timeout=10) as c:
+                    c.execute('INSERT OR IGNORE INTO payroll_reminder_sent VALUES(?,?)',(local.year,local.isoformat()))
+            else: failed=True
+    if 0<=delta<15:
+        with sqlite3.connect(DB,timeout=10) as c:
+            claims=c.execute('SELECT user_id,origin,kind,cents FROM soka_deadlines WHERE cents>0').fetchall()
+        for uid,origin,kind,cents in claims:
+            expiry=dt.date(origin+2,3,31) if kind=='sickness' else dt.date(origin+1,12,31)
+            for phase,due in [('Urlaubsnahme',expiry),('Entschädigungsantrag',expiry.replace(year=expiry.year+1))]:
+                left=(due-local.date()).days
+                thresholds=[n for n in (7,30,90) if 0<=left<=n]
+                if not thresholds:continue
+                threshold=min(thresholds)
+                with sqlite3.connect(DB,timeout=10) as c:
+                    sent=c.execute('SELECT 1 FROM soka_reminders WHERE user_id=? AND origin=? AND kind=? AND phase=? AND days<=?',(uid,origin,kind,phase,threshold)).fetchone()
+                if sent:continue
+                label={'regular':'Regulär','seasonal':'Kurzarbeit','sickness':'Krankheit'}[kind]
+                if send(f'Stunden-Manager: SOKA-BAU-Frist prüfen – {origin}, {label}, {phase} bis {due:%d.%m.%Y} ({left} Tage). Bitte Kontoauszug und offene Ansprüche prüfen.'):
+                    with sqlite3.connect(DB,timeout=10) as c:c.execute('INSERT OR IGNORE INTO soka_reminders VALUES(?,?,?,?,?)',(uid,origin,kind,phase,threshold))
+                else:failed=True
+    return dict(name='Telegram-Versand',level='warning' if failed else 'ok',detail='Versand fehlgeschlagen; erneuter Versuch bei nächster Prüfung' if failed else 'Aktiv; keine offenen Versandfehler')
+def collect():
+    checks=[]
+    def add(name,level,detail): checks.append(dict(name=name,level=level,detail=detail))
+    def run(name,fn):
+        try: fn()
+        except Exception: add(name,'error','Prüfung fehlgeschlagen')
+    def http():
+        with urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=5) as r:
+            ok=r.status==200 and r.read(32)==b'OK'
+        add('Webanwendung','ok' if ok else 'error','Erreichbar' if ok else 'Unerwartete Antwort')
+    def disk():
+        total,used,free=shutil.disk_usage(DB.parent); pct=100*used/total
+        add('Speicherplatz','error' if pct>=90 or free<200*1024**2 else 'warning' if pct>=80 or free<500*1024**2 else 'ok',f'{pct:.0f} % belegt; {free/1024**3:.2f} GiB frei')
+    def database():
+        with sqlite3.connect(DB.resolve().as_uri()+'?mode=ro',uri=True,timeout=5) as c:
+            ok=c.execute('PRAGMA quick_check').fetchall()==[('ok',)]
+            add('Datenbank','ok' if ok else 'error','Integrität geprüft' if ok else 'Integritätsfehler')
+            row=c.execute('SELECT success,error FROM school_sync WHERE id=1').fetchone()
+        if not row or not row[0]: add('Ferienabruf','warning','Noch kein erfolgreicher Abruf')
+        else:
+            age=(dt.datetime.now()-dt.datetime.strptime(row[0],'%d.%m.%Y %H:%M')).total_seconds()/86400
+            add('Ferienabruf','warning' if row[1] or age>9 else 'ok',f'Letzter Erfolg: {row[0]}'+ ('; letzter Versuch fehlgeschlagen' if row[1] else ''))
+    def backups():
+        paths=list(ROOT.glob('daily-*.sqlite3'))
+        if not paths: add('Datensicherung','error','Keine tägliche Sicherung vorhanden'); return
+        newest=max(paths,key=lambda p:p.stat().st_mtime); age=(time.time()-newest.stat().st_mtime)/3600
+        with sqlite3.connect(newest.resolve().as_uri()+'?mode=ro',uri=True,timeout=5) as c: ok=c.execute('PRAGMA quick_check').fetchall()==[('ok',)]
+        add('Datensicherung','error' if not ok or age>48 else 'warning' if age>26 else 'ok',f'Letzte Sicherung vor {max(0,age):.1f} Stunden; '+('Integrität geprüft' if ok else 'Integritätsfehler'))
+    def service(name,label):
+        result=subprocess.run(['systemctl','is-active','--quiet',name],timeout=5)
+        add(label,'ok' if result.returncode==0 else 'error','Aktiv' if result.returncode==0 else 'Nicht aktiv')
+    def apt_updates():
+        import gzip
+        def properties(unit):
+            raw=subprocess.check_output(['systemctl','show',unit,'--property=Result,ActiveState,ExecMainExitTimestamp,UnitFileState'],text=True,timeout=5)
+            return dict(line.split('=',1) for line in raw.splitlines() if '=' in line)
+        failed=[]
+        for unit in ('apt-daily.service','apt-daily-upgrade.service'):
+            props=properties(unit)
+            if props.get('Result') not in ('success','',None) or props.get('ActiveState')=='failed': failed.append(unit)
+        # APT can return success even when unattended-upgrade reports failure.
+        log=pathlib.Path('/var/log/unattended-upgrades/unattended-upgrades.log')
+        latest=None; issue=None
+        if log.exists():
+            with log.open(errors='replace') as f:
+                for line in f:
+                    if 'Skript für automatische Systemaktualisierung wird gestartet' in line or 'Starting unattended upgrades script' in line:
+                        latest=line[:19]; issue=None
+                    elif latest and re.search(r'\b(?:ERROR|CRITICAL)\b',line): issue=line[:19]
+        if issue: failed.append('unattended-upgrades (Protokoll '+issue+')')
+        # dpkg logs prove actual package changes, unlike dry-run output.
+        last=None
+        for path in pathlib.Path('/var/log').glob('dpkg.log*'):
+            if not re.fullmatch(r'dpkg\.log(?:\.\d+(?:\.gz)?)?',path.name): continue
+            opener=gzip.open if path.suffix=='.gz' else open
+            with opener(path,'rt',errors='replace') as f:
+                for line in f:
+                    if re.match(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} upgrade ',line):
+                        last=max(last or '',line[:19])
+        props=properties('apt-daily-upgrade.service')
+        detail='Letzte protokollierte Paketaktualisierung: '+(last or 'nicht im dpkg-Protokoll vorhanden')
+        if props.get('ExecMainExitTimestamp'): detail+='; letzter automatischer Dienstlauf beendet: '+props['ExecMainExitTimestamp']
+        if failed: detail+='; Fehler: '+', '.join(failed)
+        add('Debian-Systemupdates','error' if failed else 'ok',detail)
+    def reboot_required():
+        marker=pathlib.Path('/run/reboot-required')
+        add('Container-Neustart','warning' if marker.exists() else 'ok','Neustart vom Paketsystem angefordert; bitte manuell durchführen' if marker.exists() else 'Keine Neustartanforderung des Paketsystems')
+    def apt_timer(unit,label):
+        active=subprocess.run(['systemctl','is-active','--quiet',unit],timeout=5).returncode==0
+        enabled=subprocess.run(['systemctl','is-enabled','--quiet',unit],timeout=5).returncode==0
+        add(label,'ok' if active and enabled else 'error','Aktiv und aktiviert' if active and enabled else 'Timer nicht aktiv oder nicht aktiviert')
+    run('Debian-Systemupdates',apt_updates)
+    run('Container-Neustart',reboot_required)
+    for unit,label in [('apt-daily.timer','APT-Paketlistentimer'),('apt-daily-upgrade.timer','APT-Updatetimer')]: run(label,lambda u=unit,l=label:apt_timer(u,l))
+    run('Webanwendung',http); run('Speicherplatz',disk); run('Datenbank',database); run('Datensicherung',backups)
+    for unit,label in [('stunden-manager.service','App-Dienst'),('stunden-manager-backup.timer','Sicherungstimer'),('stunden-manager-ferien.timer','Ferientimer')]: run(label,lambda u=unit,l=label:service(u,l))
+    return {'timestamp':time.time(),'checks':checks}
+def main():
+    p=argparse.ArgumentParser(); p.add_argument('--show',action='store_true'); a=p.parse_args()
+    if a.show:
+        data=json.loads(STATUS.read_text()); print(dt.datetime.fromtimestamp(data['timestamp']).isoformat(sep=' ',timespec='seconds'))
+    else:
+        data=collect()
+        try:
+            telegram=notify(data)
+            if telegram: data['checks'].append(telegram)
+        except Exception: data['checks'].append(dict(name='Telegram-Versand',level='warning',detail='Benachrichtigungsprüfung fehlgeschlagen'))
+        fd,tmp=tempfile.mkstemp(dir=STATUS.parent,prefix='.monitor-')
+        try:
+            with os.fdopen(fd,'w') as f: json.dump(data,f,ensure_ascii=False)
+            import pwd
+            os.chown(tmp,0,pwd.getpwnam('stundenapp').pw_gid); os.chmod(tmp,0o640); os.replace(tmp,STATUS)
+        finally: pathlib.Path(tmp).unlink(missing_ok=True)
+    for c in data['checks']: print(f"{c['level'].upper()}: {c['name']}: {c['detail']}")
+    return 1 if any(c['level']=='error' for c in data['checks']) else 0
+if __name__=='__main__': raise SystemExit(main())

@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+import argparse, datetime, os, pathlib, sqlite3, tempfile, fcntl, shutil, subprocess, pwd, re, stat
+import sys as _sm_sys
+_sm_sys.path.insert(0, '/usr/local/lib/stunden-manager')
+import telegram_crypto as _tg
+ROOT=pathlib.Path('/var/backups/stunden-manager')
+DB=pathlib.Path('/var/lib/stunden-manager/app.sqlite3')
+SERVICE='stunden-manager.service'
+
+def check(path):
+    with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True) as c:
+        if c.execute('PRAGMA integrity_check').fetchall()!=[('ok',)]: raise RuntimeError('Integritätsprüfung fehlgeschlagen')
+        tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {'users','sessions','work_days','year_config','vacation_config'}.issubset(tables): raise RuntimeError('Keine passende Stunden-Manager-Datenbank')
+
+def snapshot(source,target,clear_sessions=False):
+    fd,tmp=tempfile.mkstemp(dir=target.parent,prefix='.sm-'); os.close(fd); tmp=pathlib.Path(tmp)
+    try:
+        with sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True,timeout=30) as src, sqlite3.connect(tmp) as dst:
+            src.backup(dst)
+            if clear_sessions: dst.execute('DELETE FROM sessions'); dst.execute('DELETE FROM login_attempts'); dst.commit()
+        check(tmp)
+        os.chmod(tmp,0o600)
+        if target==DB:
+            account=pwd.getpwnam('stundenapp'); os.chown(tmp,account.pw_uid,account.pw_gid)
+        os.replace(tmp,target)
+    finally: tmp.unlink(missing_ok=True)
+
+def stamp(): return datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+def create():
+    p=ROOT/f'daily-{stamp()}.sqlite3'; snapshot(DB,p)
+    cutoff=datetime.datetime.now().timestamp()-14*86400
+    for old in ROOT.glob('daily-*.sqlite3'):
+        if old!=p and old.stat().st_mtime<cutoff: old.unlink()
+    print(f'Sicherung geprüft: {p}')
+
+def prune_updates():
+    # Only root-owned, real update directories with verified database snapshots.
+    candidates=[]
+    for p in ROOT.iterdir():
+        if not re.fullmatch(r'update-\d{8}-\d{6}-\d+',p.name): continue
+        st=p.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid!=0: continue
+        dbfile=p/'app.sqlite3'
+        try:
+            if not stat.S_ISREG(dbfile.lstat().st_mode): raise RuntimeError('Keine reguläre Sicherungsdatei')
+            check(dbfile)
+        except Exception:
+            print(f'Ungeprüfte Update-Sicherung bleibt erhalten: {p.name}')
+            continue
+        candidates.append(p)
+    candidates.sort(key=lambda p:(p.name[:22],int(p.name.rsplit('-',1)[1])),reverse=True)
+    for p in candidates[5:]:
+        shutil.rmtree(p)
+        print(f'Alte Update-Sicherung entfernt: {p.name}')
+    print(f'Geprüfte Update-Sicherungen behalten: {min(5,len(candidates))}')
+
+def _restore_original(source):
+    source=source.resolve(strict=True); check(source)
+    if source==DB.resolve(): raise RuntimeError('Aktive Datenbank ist keine Sicherung')
+    if input('Alle aktuellen Daten durch diese Sicherung ersetzen? RESTORE eingeben: ')!='RESTORE': return
+    timer='stunden-manager-ferien.timer'; job='stunden-manager-ferien.service'
+    timer_active=subprocess.run(['systemctl','is-active','--quiet',timer]).returncode==0
+    subprocess.run(['systemctl','stop',timer,job,SERVICE],check=True)
+    rescue=ROOT/f'pre-restore-{stamp()}.sqlite3'
+    try:
+        snapshot(DB,rescue)
+        # All database writers are stopped; checkpoint before removing sidecars.
+        with sqlite3.connect(DB) as c: c.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        for suffix in ('-wal','-shm','-journal'): pathlib.Path(str(DB)+suffix).unlink(missing_ok=True)
+        snapshot(source,DB,True)
+        subprocess.run(['systemctl','start',SERVICE],check=True)
+        import time, urllib.request
+        for _ in range(20):
+            try:
+                with urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=2) as r:
+                    if r.status==200: break
+            except OSError: pass
+            time.sleep(1)
+        else: raise RuntimeError('App nach Wiederherstellung nicht erreichbar')
+        print(f'Wiederhergestellt. Vorheriger Stand: {rescue}. Bitte neu anmelden.')
+    except BaseException:
+        subprocess.run(['systemctl','stop',SERVICE],check=True)
+        if rescue.exists():
+            for suffix in ('-wal','-shm','-journal'): pathlib.Path(str(DB)+suffix).unlink(missing_ok=True)
+            snapshot(rescue,DB)
+        subprocess.run(['systemctl','start',SERVICE],check=True)
+        raise
+    finally:
+        if timer_active: subprocess.run(['systemctl','start',timer],check=True)
+
+def restore(source):
+    # Reject an encrypted backup belonging to a different key before replacing the DB.
+    with sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True) as c:
+        if c.execute('PRAGMA user_version').fetchone()[0] not in (0, 1, 2, 3):
+            raise RuntimeError('Nicht unterstützte Datenbankschema-Version in der Sicherung.')
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='telegram_config'").fetchone():
+            row=c.execute('SELECT token FROM telegram_config WHERE id=1').fetchone()
+            if row: _tg.validate_legacy(row[0])
+    timer='stunden-manager-monitor.timer'; job='stunden-manager-monitor.service'
+    active=subprocess.run(['systemctl','is-active','--quiet',timer]).returncode==0
+    try:
+        subprocess.run(['systemctl','stop',timer,job],check=True)
+        return _restore_original(source)
+    finally:
+        if active: subprocess.run(['systemctl','start',timer],check=True)
+
+def main():
+    if os.geteuid()!=0: raise SystemExit('Bitte mit sudo starten.')
+    parser=argparse.ArgumentParser(); parser.add_argument('action',choices=['create','list','restore','prune-updates']); parser.add_argument('source',nargs='?',type=pathlib.Path); a=parser.parse_args()
+    ROOT.mkdir(mode=0o750,exist_ok=True)
+    with open(ROOT/'.backup.lock','a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        if a.action=='create': create()
+        elif a.action=='prune-updates': prune_updates()
+        elif a.action=='list':
+            for p in sorted(ROOT.glob('*.sqlite3'),reverse=True): print(p, p.stat().st_size,'Bytes')
+            for p in sorted(ROOT.glob('update-*/app.sqlite3'),reverse=True): print(p,p.stat().st_size,'Bytes')
+        elif a.source: restore(a.source)
+        else: parser.error('Sicherungspfad fehlt')
+if __name__=='__main__': main()

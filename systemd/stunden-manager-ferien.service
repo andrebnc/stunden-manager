@@ -1,0 +1,25 @@
+[Unit]
+Description=Stunden-Manager NRW-Ferien aktualisieren
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=stundenapp
+Group=stundenapp
+WorkingDirectory=/opt/stunden-manager/app
+EnvironmentFile=/etc/stunden-manager/stunden-manager.env
+ExecStart=/opt/stunden-manager/.venv/bin/python /opt/stunden-manager/app/main.py --refresh-school
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/stunden-manager

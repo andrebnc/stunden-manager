@@ -1,0 +1,33 @@
+[Unit]
+Description=Stunden-Manager
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=stundenapp
+Group=stundenapp
+WorkingDirectory=/opt/stunden-manager/app
+EnvironmentFile=/etc/stunden-manager/stunden-manager.env
+ExecStart=/opt/stunden-manager/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
+Restart=on-failure
+RestartSec=3
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/stunden-manager
+
+[Install]
+WantedBy=multi-user.target

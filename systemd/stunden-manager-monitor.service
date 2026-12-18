@@ -1,0 +1,13 @@
+[Unit]
+Description=Stunden-Manager lokale Systemüberwachung
+After=stunden-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/stunden-manager-monitor
+UMask=0077
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/stunden-manager

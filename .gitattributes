@@ -1,0 +1,7 @@
+* text=auto
+/dev export-ignore
+/local export-ignore
+*.argon2 export-ignore
+*.sh text eol=lf
+*.py text eol=lf
+tools/stunden-manager-* text eol=lf

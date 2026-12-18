@@ -1,0 +1,9 @@
+[Unit]
+Description=Wöchentliche NRW-Ferienaktualisierung
+
+[Timer]
+OnCalendar=Mon *-*-* 05:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

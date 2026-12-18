@@ -1,0 +1,12 @@
+[Unit]
+Description=Stunden-Manager Datenbanksicherung
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/stunden-manager-backup create
+UMask=0077
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+NoNewPrivileges=true
+ReadWritePaths=/var/backups/stunden-manager /var/lib/stunden-manager
