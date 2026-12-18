@@ -25,7 +25,7 @@ Dieses Installationsskript ist für eine **neue** Installation auf Debian 12 ode
 
 4. Bei der Abfrage die IP-Adresse der **direkten Gegenstelle** des lokalen Reverse-Proxys eintragen. Wenn der Proxy noch nicht eingerichtet ist, leer lassen und später konfigurieren.
 5. Entscheiden, ob das Skript die automatischen Debian-Sicherheitsupdates und APT-Zeitfenster konfigurieren soll (Standard: nein).
-6. Während der Installation das erste App-Benutzerkonto und ein starkes Passwort mit mindestens 15 und höchstens 256 Zeichen festlegen. Bei der Passworteingabe werden keine Zeichen angezeigt.
+6. Während der Installation das erste App-Benutzerkonto und ein starkes Passwort mit mindestens 15 Zeichen festlegen. Bei der Passworteingabe werden keine Zeichen angezeigt.
 
 Das Skript:
 
