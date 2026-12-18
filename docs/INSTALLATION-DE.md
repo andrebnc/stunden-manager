@@ -1,5 +1,7 @@
 # Installation auf Debian 12/13
 
+Neu bei Linux? Beginne mit der [einfachen Schritt-für-Schritt-Anleitung](INSTALLATION-EINFACH.md).
+
 Dieses Installationsskript ist für eine **neue** Installation auf Debian 12 oder 13 mit systemd gedacht. Es ist kein Update-Skript und überschreibt keine vorhandene Installation.
 
 ## Voraussetzungen

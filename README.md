@@ -15,13 +15,15 @@ Ein selbst gehosteter Arbeitszeit-, Urlaubs- und Abwesenheitsmanager mit Schwerp
 
 ## Installation
 
-Die Anwendung läuft auf dem eigenen Server, nicht als gehosteter Dienst dieses Projekts. Für eine neue Debian-Installation steht ein Skript bereit; siehe [Installationsanleitung](docs/INSTALLATION-DE.md).
+**[➡ Zur einfachen Installationsanleitung – Schritt für Schritt](docs/INSTALLATION-EINFACH.md)**
 
-```bash
-sudo bash install.sh
-```
+Keine Programmierkenntnisse, kein Git und keine manuelle Python-Einrichtung erforderlich. Die Anleitung erklärt, was du brauchst, wie du die Software herunterlädst, welche Fragen bei der Einrichtung gestellt werden und wie du dich erstmals anmeldest.
 
-Der Dienst lauscht standardmäßig ausschließlich auf `127.0.0.1:8000`. Für den Zugriff außerhalb des Servers bitte einen SSH-Tunnel oder einen korrekt konfigurierten HTTPS-Reverse-Proxy verwenden. Vorhandene Installationen werden vom Erstinstallationsskript nicht überschrieben.
+Der Stunden-Manager wird einmalig auf einem eigenen Debian-Rechner (z. B. einem kleinen Heimserver) installiert. Anschließend nutzt du ihn im Webbrowser. Ein direkter Download als Windows- oder Smartphone-App ist nicht vorgesehen; für den Zugriff vom Handy wird ein sicherer HTTPS-Zugang benötigt.
+
+Für erfahrene Anwender: [Technische Installationsanleitung](docs/INSTALLATION-DE.md).
+
+Vorhandene Installationen werden vom Erstinstallationsskript nicht überschrieben.
 
 **Wichtig nach der ersten Anmeldung:** Die Vorgaben zu Arbeitszeiten, Urlaub und Lohn sind konfigurierbare Beispiel- bzw. Branchenwerte. Neue Nutzer haben keinen vorausgefüllten Resturlaub, keine private Pensionskassenrate und keinen Abschlag. Den eigenen Stundenlohn, Urlaub, Arbeitszeitregeln und steuerlichen Angaben bitte vor der Nutzung einstellen und prüfen.
 

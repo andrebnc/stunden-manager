@@ -22,4 +22,8 @@ Am 18.12.2026 wurden alle 23 Testprogramme mit insgesamt 238 Einzeltests auf Git
 
 Die Syntaxprüfung und die neue Aufbewahrungsprüfung mit einer isolierten SQLite-Testdatenbank waren erfolgreich. Zusätzlich wurde im temporären Testverzeichnis geprüft, dass eine belegte Update-Sperre und unsichere Verzeichnisrechte die Bereinigung verhindern und dass nur die vorgesehenen alten, geprüften Sicherungen entfernt werden. Die Eigentümerprüfung wurde dabei für die nicht privilegierte Testumgebung simuliert.
 
-Der vollständige Regressionstest mit den festgelegten Abhängigkeiten über GitHub Actions sowie die praktische Dienstprüfung auf Debian stehen für diesen neuen Stand noch aus.
+Der vollständige GitHub-Actions-Lauf war erfolgreich. Der geänderte Backup-Dienst wurde auf dem vorhandenen unabhängigen Debian-Testsystem installiert und der Dienststart, die Sicherung sowie die Erreichbarkeit der Anwendung wurden praktisch geprüft; der Maintainer bestätigte den Erfolg. Dies war keine erneute vollständige Neuinstallation auf Debian.
+
+## Stabile Version 1.2.1
+
+Nach Abschluss dieser Prüfungen wurde die Versionsanzeige auf 1.2.1 angepasst. Auch der anschließende GitHub-Actions-Lauf wurde erfolgreich beendet. Der Tag v1.2.1 kennzeichnet diese Freigabe. Die Prüfungen ersetzen keine umfassende Sicherheits- oder fachliche Prüfung der Berechnungen.
