@@ -90,6 +90,10 @@ sudo stunden-manager-backup list
 sudo stunden-manager-backup create
 ```
 
+Seit Version 1.2.1 werden zusätzlich nach der täglichen Datensicherung die fünf neuesten geprüften Update-Sicherungen über beide Sicherungsverzeichnisse hinweg behalten. Das betrifft nur passende Update-Verzeichnisse unter `/var/backups/stunden-manager` und, falls vorhanden, `/var/backups/stunden-manager-updates`. Ältere geprüfte Update-Sicherungen werden gelöscht. Unvollständige oder ungeprüfte Sicherungen bleiben erhalten. Bei einem laufenden Update oder unsicheren Verzeichnisrechten wird die Bereinigung übersprungen. Die tägliche Datenbanksicherung hat weiterhin ihre eigene Aufbewahrungsfrist von 14 Tagen.
+
+Für separate, dauerhaft aufzubewahrende Sicherungen einen anderen geschützten Speicherort verwenden. Das Erstinstallationsskript ist weiterhin kein Update-Installer.
+
 Wiederherstellung ist destruktiv und verlangt eine ausdrückliche Bestätigung. Vor einer Wiederherstellung wird der aktuelle Datenbestand zusätzlich gesichert.
 
 ## Protokolle

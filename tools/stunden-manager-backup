@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 import argparse, datetime, os, pathlib, sqlite3, tempfile, fcntl, shutil, subprocess, pwd, re, stat
+from contextlib import closing
 import sys as _sm_sys
 _sm_sys.path.insert(0, '/usr/local/lib/stunden-manager')
 import telegram_crypto as _tg
 ROOT=pathlib.Path('/var/backups/stunden-manager')
+UPDATE_ROOT=pathlib.Path('/var/backups/stunden-manager-updates')
+UPDATE_LOCK=pathlib.Path('/run/stunden-manager-update/update.lock')
 DB=pathlib.Path('/var/lib/stunden-manager/app.sqlite3')
 SERVICE='stunden-manager.service'
 
 def check(path):
-    with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True) as c:
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as c:
         if c.execute('PRAGMA integrity_check').fetchall()!=[('ok',)]: raise RuntimeError('Integritätsprüfung fehlgeschlagen')
         tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not {'users','sessions','work_days','year_config','vacation_config'}.issubset(tables): raise RuntimeError('Keine passende Stunden-Manager-Datenbank')
@@ -16,7 +19,7 @@ def check(path):
 def snapshot(source,target,clear_sessions=False):
     fd,tmp=tempfile.mkstemp(dir=target.parent,prefix='.sm-'); os.close(fd); tmp=pathlib.Path(tmp)
     try:
-        with sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True,timeout=30) as src, sqlite3.connect(tmp) as dst:
+        with closing(sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True,timeout=30)) as src, closing(sqlite3.connect(tmp)) as dst:
             src.backup(dst)
             if clear_sessions: dst.execute('DELETE FROM sessions'); dst.execute('DELETE FROM login_attempts'); dst.commit()
         check(tmp)
@@ -33,27 +36,74 @@ def create():
     for old in ROOT.glob('daily-*.sqlite3'):
         if old!=p and old.stat().st_mtime<cutoff: old.unlink()
     print(f'Sicherung geprüft: {p}')
+    prune_updates()
+
+def update_backups(root, *, modern):
+    timestamp = r'(\d{8}-\d{6})'
+    pattern = (rf'update-\d+(?:\.\d+)+-{timestamp}\.[a-zA-Z0-9]+' if modern
+               else rf'update-{timestamp}-\d+')
+    owner = root.stat().st_uid
+    candidates=[]
+    for path in root.iterdir():
+        match = re.fullmatch(pattern, path.name)
+        if not match:
+            continue
+        try:
+            date = datetime.datetime.strptime(match[1], '%Y%m%d-%H%M%S')
+            directory = path.lstat()
+            if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != owner:
+                raise ValueError('Kein reguläres Verzeichnis des Sicherungseigentümers')
+            database = path / 'app.sqlite3'
+            if not stat.S_ISREG(database.lstat().st_mode):
+                raise ValueError('Keine reguläre Datenbanksicherung')
+            if modern:
+                if not stat.S_ISDIR((path / 'app-vorher').lstat().st_mode):
+                    raise ValueError('Fehlender Programmstand')
+                for filename in ('app-vorher/main.py', 'telegram.key', 'datenbank-rechte'):
+                    if not stat.S_ISREG((path / filename).lstat().st_mode):
+                        raise ValueError('Unvollständige Sicherung')
+            check(database)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error):
+            print(f'Ungeprüfte Update-Sicherung bleibt erhalten: {path.name}')
+            continue
+        candidates.append((date, directory.st_mtime_ns, path))
+    return candidates
+
+def expired_update_backups(legacy, modern):
+    candidates = update_backups(legacy, modern=False)
+    if modern is not None:
+        candidates += update_backups(modern, modern=True)
+    candidates.sort(reverse=True)
+    return [path for _, _, path in candidates[5:]], min(5, len(candidates))
 
 def prune_updates():
-    # Only root-owned, real update directories with verified database snapshots.
-    candidates=[]
-    for p in ROOT.iterdir():
-        if not re.fullmatch(r'update-\d{8}-\d{6}-\d+',p.name): continue
-        st=p.lstat()
-        if not stat.S_ISDIR(st.st_mode) or st.st_uid!=0: continue
-        dbfile=p/'app.sqlite3'
+    UPDATE_LOCK.parent.mkdir(mode=0o700, exist_ok=True)
+    if not protected_directory(UPDATE_LOCK.parent):
+        print('Update-Sicherungen bleiben wegen unsicherer Sperrverzeichnisrechte erhalten.')
+        return
+    if UPDATE_LOCK.is_symlink() or (UPDATE_LOCK.exists() and not UPDATE_LOCK.is_file()):
+        print('Update-Sicherungen bleiben wegen eines unsicheren Sperrdateipfads erhalten.')
+        return
+    with UPDATE_LOCK.open('a') as lock:
         try:
-            if not stat.S_ISREG(dbfile.lstat().st_mode): raise RuntimeError('Keine reguläre Sicherungsdatei')
-            check(dbfile)
-        except Exception:
-            print(f'Ungeprüfte Update-Sicherung bleibt erhalten: {p.name}')
-            continue
-        candidates.append(p)
-    candidates.sort(key=lambda p:(p.name[:22],int(p.name.rsplit('-',1)[1])),reverse=True)
-    for p in candidates[5:]:
-        shutil.rmtree(p)
-        print(f'Alte Update-Sicherung entfernt: {p.name}')
-    print(f'Geprüfte Update-Sicherungen behalten: {min(5,len(candidates))}')
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('Update-Sicherungen bleiben während eines laufenden Updates erhalten.')
+            return
+        modern = UPDATE_ROOT if UPDATE_ROOT.exists() or UPDATE_ROOT.is_symlink() else None
+        for root in (ROOT,) if modern is None else (ROOT, modern):
+            if not protected_directory(root):
+                print(f'Update-Sicherungen bleiben wegen unsicherer Verzeichnisrechte erhalten: {root}')
+                return
+        expired, retained = expired_update_backups(ROOT, modern)
+        for path in expired:
+            shutil.rmtree(path)
+            print(f'Alte Update-Sicherung entfernt: {path}')
+        print(f'Geprüfte Update-Sicherungen behalten: {retained}')
+
+def protected_directory(path):
+    info = path.lstat()
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
 
 def _restore_original(source):
     source=source.resolve(strict=True); check(source)

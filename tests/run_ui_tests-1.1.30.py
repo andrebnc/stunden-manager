@@ -12,7 +12,7 @@ def load_app(path,name,db):
     spec=importlib.util.spec_from_file_location(name,path); m=importlib.util.module_from_spec(spec); sys.modules[name]=m; spec.loader.exec_module(m); return m
 
 def normalized(response):
-    return (response.status_code, response.media_type, re.sub(rb'Version 1\.1\.\d+(?:\.\d+)?</footer>',b'Version TEST</footer>',response.body))
+    return (response.status_code, response.media_type, re.sub(rb'Version \d+(?:\.\d+)+(?:-oss-rc\d+)?(?=</footer>| \xc2\xb7 )',b'Version TEST',response.body))
 
 class UITests(unittest.TestCase):
     def setUp(self):

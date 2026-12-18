@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, importlib.util, os, sqlite3, sys, tempfile, unittest, runpy
+import argparse, importlib.util, os, shutil, sqlite3, sys, tempfile, unittest, runpy
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -88,6 +88,42 @@ class TelegramTests(unittest.TestCase):
             self.tg.KEY_PATH.write_bytes(Fernet.generate_key()); events.clear()
             with self.assertRaises(self.tg.TokenError): mod['restore'](self.app.DB)
             self.assertEqual(events,[])
+
+    def test_update_retention_keeps_five_valid_backups_across_both_locations(self):
+        if not self.backup:
+            self.skipTest('Backup-Datei nicht angegeben')
+        retention = runpy.run_path(str(self.backup))['expired_update_backups']
+        legacy = self.path / 'legacy'
+        modern = self.path / 'modern'
+        legacy.mkdir()
+        modern.mkdir()
+
+        def fixture(path, *, full=True, corrupt=False):
+            path.mkdir()
+            if corrupt:
+                (path / 'app.sqlite3').write_bytes(b'keine SQLite-Datenbank')
+            else:
+                shutil.copyfile(self.app.DB, path / 'app.sqlite3')
+            if path.parent == modern and full:
+                app = path / 'app-vorher'
+                app.mkdir()
+                (app / 'main.py').touch()
+                (path / 'telegram.key').touch()
+                (path / 'datenbank-rechte').touch()
+            return path
+
+        first = fixture(legacy / 'update-20261210-030000-100')
+        second = fixture(modern / 'update-1.1.37-20261211-030000.Bbb00000')
+        for day in (12, 14, 16):
+            fixture(legacy / f'update-202612{day}-030000-101')
+        for day in (13, 15):
+            fixture(modern / f'update-1.2-202612{day}-030000.Aaa00000')
+        fixture(modern / 'update-1.2-20261217-030000.Aaa00000', full=False)
+        fixture(modern / 'update-1.2-20261218-030000.Ccc00000', corrupt=True)
+        fixture(legacy / 'update-20261315-030000-102')
+        fixture(legacy / 'daily-20261218-030000-000000')
+        self.assertEqual(retention(legacy, modern), ([second, first], 5))
+        self.assertEqual(retention(legacy, None), ([], 4))
 
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--app',default='/opt/stunden-manager/app/main.py'); p.add_argument('--monitor',default='/usr/local/sbin/stunden-manager-monitor'); p.add_argument('--backup',default='/usr/local/sbin/stunden-manager-backup'); a=p.parse_args()

@@ -15,3 +15,11 @@ Nach dem bestandenen Installationstest wurden ausschließlich in der öffentlich
 - GitHub-Actions-Testworkflow hinzugefügt.
 
 Am 18.12.2026 wurden alle 23 Testprogramme mit insgesamt 238 Einzeltests auf GitHub Actions erfolgreich bestanden. Eine erfolgreiche Neuinstallation der Ausgangsversion ist keine umfassende Sicherheits- oder fachliche Prüfung des Projekts. Die Version ist bis zur Bestätigung ein Freigabekandidat.
+
+## Öffentlicher Freigabekandidat 1.2.1-oss-rc1
+
+Übernommen wurden die neue Aufbewahrungslogik für Update-Sicherungen, die zugehörigen Regressionstests und die Freigabe der benötigten Verzeichnisse im gehärteten Backup-Dienst. Die Datenschutz- und Quellcode-Anpassungen aus 1.1.37 bleiben erhalten.
+
+Die Syntaxprüfung und die neue Aufbewahrungsprüfung mit einer isolierten SQLite-Testdatenbank waren erfolgreich. Zusätzlich wurde im temporären Testverzeichnis geprüft, dass eine belegte Update-Sperre und unsichere Verzeichnisrechte die Bereinigung verhindern und dass nur die vorgesehenen alten, geprüften Sicherungen entfernt werden. Die Eigentümerprüfung wurde dabei für die nicht privilegierte Testumgebung simuliert.
+
+Der vollständige Regressionstest mit den festgelegten Abhängigkeiten über GitHub Actions sowie die praktische Dienstprüfung auf Debian stehen für diesen neuen Stand noch aus.
