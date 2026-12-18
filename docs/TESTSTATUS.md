@@ -14,4 +14,4 @@ Nach dem bestandenen Installationstest wurden ausschließlich in der öffentlich
 - AGPL-3.0-Lizenz, Quellenhinweise, öffentlicher Quellcode-Link, Sicherheits- und Mitwirkungsdokumentation ergänzt;
 - GitHub-Actions-Testworkflow hinzugefügt.
 
-Der vollständige Regressionstest für diesen Kandidaten und der erste Lauf des GitHub-Actions-Workflows sind noch separat zu bestätigen. Eine erfolgreiche Neuinstallation der Ausgangsversion ist keine umfassende Sicherheits- oder fachliche Prüfung des Projekts. Die Version ist bis zur Bestätigung ein Freigabekandidat.
+Am 18.12.2026 wurden alle 23 Testprogramme mit insgesamt 238 Einzeltests auf GitHub Actions erfolgreich bestanden. Eine erfolgreiche Neuinstallation der Ausgangsversion ist keine umfassende Sicherheits- oder fachliche Prüfung des Projekts. Die Version ist bis zur Bestätigung ein Freigabekandidat.
